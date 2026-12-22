@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<!-- Pasted algorithms run in a blob: worker, which inherits this: no network. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; script-src 'self' file: blob: 'unsafe-inline' 'unsafe-eval'; worker-src blob:; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob:; font-src 'self' file: data:">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AWAVA 虚拟水池</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M3 5h7l6 14 6-14h7L16 30z' fill='%2300a8c6'/%3E%3C/svg%3E">
+<script>
+// Apply the saved theme before first paint.
+try { var t = JSON.parse(localStorage.getItem("awava-pool-v1") || "{}").theme; if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+</script>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="top">
+  <svg class="logo" viewBox="219 59 981 243" role="img" aria-label="AWAVA"><path fill="currentColor" d="M304 59h36l84 198h-39L322 102 258 257h-39zM386 59h38l56 142 46-142h31l46 142 56-142h39l-80 198h-32l-44-135-44 135h-32zM745 59h36l84 198h-39L763 102 698 257h-38zM1079 59h37l84 198h-39l-64-155-64 155h-39z"/><path fill="#00a8c6" d="M827 59h39l64 155 63-155h39L930 302z"/></svg>
+  <h1>虚拟水池</h1>
+  <p class="safety" id="safety-note">模拟结果只能用来比较算法，不能证明下水安全。</p>
+  <div class="top-actions">
+    <button type="button" id="theme-toggle">深色</button>
+    <button type="button" id="reset-all">全部重置</button>
+  </div>
+</header>
+
+<noscript><p class="fatal">这个页面需要打开 JavaScript 才能运行。</p></noscript>
+<p class="fatal" id="fatal" role="alert" hidden></p>
+
+<main id="stage" class="stage" data-editors="">
+  <section class="conditions" aria-label="两条船共用的条件">
+    <div class="field">
+      <label for="mass">船上重量</label>
+      <div class="pair"><input type="range" id="mass" min="0" max="110" step="1"><span class="num"><input type="number" id="mass-num" min="0" max="110" step="any" aria-label="船上重量，公斤"><i>kg</i></span></div>
+      <p class="hint" id="mass-hint"></p>
+    </div>
+    <div class="field">
+      <label for="hull">载重后的稳性</label>
+      <select id="hull"><option value="stiff">偏稳</option><option value="mid">中间</option><option value="soft">偏晃</option></select>
+      <p class="hint" id="hull-hint"></p>
+    </div>
+    <div class="field">
+      <label for="delay">推力再慢多少</label>
+      <div class="pair"><input type="range" id="delay" min="0" max="150" step="5"><span class="num"><input type="number" id="delay-num" min="0" max="150" step="any" aria-label="额外延迟，毫秒"><i>ms</i></span></div>
+      <p class="hint">在实测延迟之外再加</p>
+    </div>
+    <div class="field">
+      <label for="scene">场景</label>
+      <select id="scene"></select>
+      <p class="hint" id="scene-hint"></p>
+    </div>
+    <div class="field">
+      <label for="strength">外力大小</label>
+      <div class="pair"><input type="range" id="strength" min="0" max="3" step="0.1"><span class="num"><input type="number" id="strength-num" min="0" max="3" step="any" aria-label="外力大小，倍数"><i>倍</i></span></div>
+      <p class="hint">1 倍是标准大小，数值是假设的</p>
+    </div>
+    <div class="field seed">
+      <label for="seed">随机编号</label>
+      <div class="pair"><span class="num"><input type="number" id="seed" min="0" max="19" step="1"></span><button type="button" id="seed-next">换一组</button></div>
+      <p class="hint">同一编号，动作完全相同</p>
+    </div>
+  </section>
+
+  <section class="panel" id="a-panel" data-side="a" aria-label="A 船的算法和参数"></section>
+  <figure class="boat" id="a-boat" data-side="a"></figure>
+  <figure class="boat" id="b-boat" data-side="b"></figure>
+  <section class="panel" id="b-panel" data-side="b" aria-label="B 船的算法和参数"></section>
+
+  <section class="transport" aria-label="播放和推船">
+    <div class="group">
+      <button type="button" id="play" class="primary">播放</button>
+      <button type="button" id="restart">从头播放</button>
+      <label class="inline" for="speed">速度
+        <select id="speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1">1×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
+      </label>
+    </div>
+    <div class="group seek">
+      <input type="range" id="seek" min="0" max="60" step="0.1" value="0" aria-label="播放位置，秒">
+      <output id="time-label" for="seek">0.0 / 60.0 秒</output>
+    </div>
+    <div class="group">
+      <button type="button" id="push-left" title="把两条船同时往左推一下（左舷下沉）">推左</button>
+      <button type="button" id="push-right" title="把两条船同时往右推一下（右舷下沉）">推右</button>
+      <button type="button" id="clear-pokes">清除推力</button>
+    </div>
+    <div class="group">
+      <button type="button" id="swap">A、B 对调</button>
+      <div class="segmented" role="group" aria-label="画面">
+        <button type="button" id="view-2d" aria-pressed="true">2D</button>
+        <button type="button" id="view-3d" aria-pressed="false">3D</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="editor" id="a-editor" data-side="a" aria-label="A 船的自定义算法" hidden></section>
+  <section class="editor" id="b-editor" data-side="b" aria-label="B 船的自定义算法" hidden></section>
+</main>
+
+<div class="results">
+  <section class="scores" aria-labelledby="scores-title">
+    <h2 id="scores-title">谁更稳</h2>
+    <table id="scoreboard">
+      <thead><tr><th scope="col"><span class="sr">项目</span></th><th scope="col" id="score-head-a"></th><th scope="col" id="score-head-b"></th></tr></thead>
+      <tbody>
+        <tr><th scope="row">平均晃动<small>RMS，越小越稳</small></th><td id="a-rms"></td><td id="b-rms"></td></tr>
+        <tr><th scope="row">和不开电机比</th><td id="a-gain"></td><td id="b-gain"></td></tr>
+        <tr><th scope="row">最大倾斜</th><td id="a-peak"></td><td id="b-peak"></td></tr>
+        <tr><th scope="row">稳下来用时</th><td id="a-settle"></td><td id="b-settle"></td></tr>
+        <tr><th scope="row">平均推力<small>越小越省力</small></th><td id="a-push"></td><td id="b-push"></td></tr>
+        <tr><th scope="row">平均横推力<small>粗估，会把船推向一侧</small></th><td id="a-side"></td><td id="b-side"></td></tr>
+      </tbody>
+    </table>
+    <p class="hint" id="score-note"></p>
+  </section>
+  <section class="detail">
+    <div class="tabs" role="tablist" aria-label="详细结果">
+      <button type="button" role="tab" id="tab-chart" aria-controls="chart-pane" aria-selected="true">曲线</button>
+      <button type="button" role="tab" id="rank" aria-controls="rank-pane" aria-selected="false" tabindex="-1">算法排行</button>
+    </div>
+    <div id="chart-pane" role="tabpanel" aria-labelledby="tab-chart"><canvas id="chart" aria-label="两条船的倾斜角度和推力曲线，点击可跳到那一刻"></canvas></div>
+    <div id="rank-pane" role="tabpanel" aria-labelledby="rank" hidden>
+      <p id="rank-status" role="status"></p>
+      <progress id="rank-progress" max="1" value="0" aria-label="排行进度"></progress>
+      <div class="scroll"><table id="rank-table">
+        <thead><tr><th scope="col">名次</th><th scope="col">算法</th><th scope="col">平均晃动</th><th scope="col">推力再慢 50 ms</th><th scope="col">再慢 100 ms</th><th scope="col">最大倾斜</th><th scope="col">稳下来用时</th><th scope="col">平均推力</th><th scope="col">放到</th></tr></thead>
+        <tbody id="rank-body"></tbody>
+      </table></div>
+    </div>
+  </section>
+</div>
+<p class="toast" id="status" role="status" aria-live="polite"></p>
+
+<script src="js/data.js"></script>
+<script src="js/sim.js"></script>
+<script src="js/view2d.js"></script>
+<script src="js/view3d.js"></script>
+<script src="js/chart.js"></script>
+<script src="js/custom.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
