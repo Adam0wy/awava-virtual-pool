@@ -87,7 +87,7 @@ AWAVA._draw = (function () {
       pushL: s.off ? 0 : Math.max(0, num(s.pushL, 0)),
       pushR: s.off ? 0 : Math.max(0, num(s.pushR, 0)),
       limit: num(s.limit, 0), off: !!s.off, tipped: !!s.tipped,
-      mass: num(s.mass, 0), waveLevel: num(s.waveLevel, 0), time: num(s.time, 0),
+      mass: num(s.mass, 0), standing: s.posture === "standing" && num(s.mass, 0) >= 1, waveLevel: num(s.waveLevel, 0), time: num(s.time, 0),
       color: s.color || "var(--a)"
     };
   }
@@ -274,24 +274,41 @@ AWAVA.createView2D = function (canvas) {
     path([[0.1, 0.38], [0.1, 0.59]]); paint(null, frame, 0.8 * px);
   }
 
-  function drawPerson(b, px) {
+  // Standing in front of the seat: legs first, then the shared upper body at hip height.
+  var LEG = 0.84, DECK = 0.225;
+  function drawLegs(b, px, line) {
+    [-1, 1].forEach(function (k) {
+      ctx.lineCap = ctx.lineJoin = "round";
+      path([[k * 0.09, 0.02], [k * 0.135, -0.4], [k * 0.15, -LEG + 0.07]]);
+      ctx.strokeStyle = line; ctx.lineWidth = 0.13; ctx.stroke();
+      ctx.strokeStyle = "#56636e"; ctx.lineWidth = 0.13 - 2.2 * px; ctx.stroke();
+      ctx.lineCap = "butt"; ctx.lineJoin = "miter";
+      ctx.beginPath(); ctx.ellipse(k * 0.16, LEG - 0.03, 0.065, 0.04, 0, 0, 7);
+      paint("#2c363e", line, 1 * px);
+    });
+  }
+
+  function drawPerson(b, px, standing) {
     var line = css(th.dark ? [10, 14, 18] : mix(th.ink, [0, 0, 0], 0.2));
     var skin = "#d3a684", shirt = "#8b98a3", vest = "#4a5863", hat = "#e5dfd0";
     ctx.save();
-    ctx.translate(0, -0.32);
+    ctx.translate(0, -(standing ? DECK + LEG * b.h : 0.32));
     ctx.scale(b.w, b.h);
     px /= Math.sqrt(b.w * b.h);
+    if (standing) drawLegs(b, px, line);
     // Knees and thighs either side of the seat
     [-1, 1].forEach(function (k) {
-      ctx.beginPath(); ctx.ellipse(k * 0.185, -0.075, 0.085, 0.075, 0, 0, 7);
-      paint("#56636e", line, 1.1 * px);
+      if (!standing) {
+        ctx.beginPath(); ctx.ellipse(k * 0.185, -0.075, 0.085, 0.075, 0, 0, 7);
+        paint("#56636e", line, 1.1 * px);
+      }
       // Arm: shoulder, elbow, hand on the knee
       ctx.lineCap = ctx.lineJoin = "round";
-      path([[k * 0.195, 0.5], [k * 0.275, 0.27], [k * 0.215, 0.12]]);
+      path(standing ? [[k * 0.195, 0.5], [k * 0.31, 0.26], [k * 0.36, 0.03]] : [[k * 0.195, 0.5], [k * 0.275, 0.27], [k * 0.215, 0.12]]);
       ctx.strokeStyle = line; ctx.lineWidth = 0.088; ctx.stroke();
       ctx.strokeStyle = shirt; ctx.lineWidth = 0.088 - 2.2 * px; ctx.stroke();
       ctx.lineCap = ctx.lineJoin = "miter"; ctx.lineCap = "butt";
-      ctx.beginPath(); ctx.arc(k * 0.212, -0.115, 0.038, 0, 7);
+      ctx.beginPath(); ctx.arc(k * (standing ? 0.365 : 0.212), standing ? -0.01 : -0.115, 0.038, 0, 7);
       paint(skin, line, 1 * px);
     });
     path([[-0.05, 0.66], [-0.05, 0.56], [0.05, 0.56], [0.05, 0.66]], true);
@@ -342,7 +359,7 @@ AWAVA.createView2D = function (canvas) {
     ctx.save(); podFrame(k); jetShape(x, y0, us, s, px); ctx.restore();
   }
   function jetShape(x, y0, us, s, px) {
-    if (!s.off && s.limit > 0) {  // tick at the allowed maximum
+    if (!s.off && s.limit > 0 && s.limit <= D.JET_MAX) {  // tick at the allowed maximum, if the arrow can reach it
       var yl = y0 - D.jetLen(s.limit) - 0.012;
       path([[x - 0.1, yl], [x + 0.1, yl]]);
       ctx.setLineDash([2.5 * px, 2.5 * px]);
@@ -380,7 +397,7 @@ AWAVA.createView2D = function (canvas) {
     if (!box) resize();
     var s = last = D.normState(state);
     var W = box.w, H = box.h, col = D.rgb(s.color, "#c8501e");
-    var S = Math.min(W / 2.45, H / 1.93), px = 1 / S;       // S: pixels per metre
+    var S = Math.min(W / 2.45, H / (s.standing ? 2.85 : 1.93)), px = 1 / S;       // S: pixels per metre
     var X0 = W / 2, Y0 = H - 0.72 * S;                        // waterline on screen
     var amp = D.waveAmp(s.waveLevel), i;
     var heave = D.wave(0, 0, s.time, amp) * 0.6;
@@ -415,8 +432,9 @@ AWAVA.createView2D = function (canvas) {
     drawThruster(-1, s.pushL, s, col, px);
     drawThruster(1, s.pushR, s, col, px);
     drawHull(col, px);
-    drawSeat(px, !b);
-    if (b) drawPerson(b, px);
+    if (b && s.standing) drawPerson(b, px, true);
+    drawSeat(px, !b || s.standing);
+    if (b && !s.standing) drawPerson(b, px, false);
     ctx.restore();
 
     // Water in front of the boat
@@ -448,7 +466,7 @@ AWAVA.createView2D = function (canvas) {
     ctx.font = fs + "px " + D.FONT;
     ctx.textAlign = "center";
     ctx.fillStyle = css(lab, 0.8);
-    ctx.fillText(b ? Math.round(s.mass) + " kg" : "空船", X0, H - 9);
+    ctx.fillText(b ? Math.round(s.mass) + " kg" + (s.standing ? " 站" : " 坐") : "空船", X0, H - 9);
 
     D.hud(ctx, W, H, s, th);
     if (s.tipped) {

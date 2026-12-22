@@ -9,7 +9,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M3 5h7l6 14 6-14h7L16 30z' fill='%2300a8c6'/%3E%3C/svg%3E">
 <script>
 // Apply the saved theme before first paint.
-try { var t = JSON.parse(localStorage.getItem("awava-pool-v1") || "{}").theme; if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+try { var t = JSON.parse(localStorage.getItem("awava-pool-v2") || localStorage.getItem("awava-pool-v1") || "{}").theme; if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
 </script>
 <link rel="stylesheet" href="css/style.css">
 </head>
@@ -30,6 +30,14 @@ try { var t = JSON.parse(localStorage.getItem("awava-pool-v1") || "{}").theme; i
 <main id="stage" class="stage" data-editors="">
   <section class="conditions" aria-label="两条船共用的条件">
     <div class="field">
+      <span class="label" id="posture-label">人的姿势</span>
+      <div class="segmented" role="group" aria-labelledby="posture-label">
+        <button type="button" id="posture-seated" aria-pressed="true">坐</button>
+        <button type="button" id="posture-standing" aria-pressed="false">站</button>
+      </div>
+      <p class="hint" id="posture-hint"></p>
+    </div>
+    <div class="field wide">
       <label for="mass">船上重量</label>
       <div class="pair"><input type="range" id="mass" min="0" max="110" step="1"><span class="num"><input type="number" id="mass-num" min="0" max="110" step="any" aria-label="船上重量，公斤"><i>kg</i></span></div>
       <p class="hint" id="mass-hint"></p>
@@ -39,26 +47,36 @@ try { var t = JSON.parse(localStorage.getItem("awava-pool-v1") || "{}").theme; i
       <select id="hull"><option value="stiff">偏稳</option><option value="mid">中间</option><option value="soft">偏晃</option></select>
       <p class="hint" id="hull-hint"></p>
     </div>
-    <div class="field">
-      <label for="delay">推力再慢多少</label>
-      <div class="pair"><input type="range" id="delay" min="0" max="150" step="5"><span class="num"><input type="number" id="delay-num" min="0" max="150" step="any" aria-label="额外延迟，毫秒"><i>ms</i></span></div>
-      <p class="hint">在实测延迟之外再加</p>
+    <div class="field wide">
+      <span class="label" id="output-label">推力怎么输出</span>
+      <div class="segmented" role="group" aria-labelledby="output-label">
+        <button type="button" id="output-smooth" aria-pressed="false">平滑输出</button>
+        <button type="button" id="output-direct" aria-pressed="true">直接输出（r13）</button>
+      </div>
+      <p class="hint" id="output-hint"></p>
     </div>
-    <div class="field">
+    <div class="field wide">
       <label for="scene">场景</label>
       <select id="scene"></select>
       <p class="hint" id="scene-hint"></p>
+      <p class="hint warn" id="scene-note" role="status" hidden></p>
     </div>
     <div class="field">
       <label for="strength">外力大小</label>
       <div class="pair"><input type="range" id="strength" min="0" max="3" step="0.1"><span class="num"><input type="number" id="strength-num" min="0" max="3" step="any" aria-label="外力大小，倍数"><i>倍</i></span></div>
-      <p class="hint">1 倍是标准大小，数值是假设的</p>
+      <p class="hint" id="strength-hint"></p>
     </div>
     <div class="field seed">
       <label for="seed">随机编号</label>
       <div class="pair"><span class="num"><input type="number" id="seed" min="0" max="19" step="1"></span><button type="button" id="seed-next">换一组</button></div>
-      <p class="hint">同一编号，动作完全相同</p>
+      <p class="hint" id="seed-hint"></p>
     </div>
+    <div class="field wide">
+      <label for="delay">推力再慢多少</label>
+      <div class="pair"><input type="range" id="delay" min="0" max="150" step="5"><span class="num"><input type="number" id="delay-num" min="0" max="150" step="any" aria-label="额外延迟，毫秒"><i>ms</i></span></div>
+      <p class="hint">在实测延迟之外再加</p>
+    </div>
+    <p class="basis" id="basis"></p>
   </section>
 
   <section class="panel" id="a-panel" data-side="a" aria-label="A 船的算法和参数"></section>
@@ -105,8 +123,10 @@ try { var t = JSON.parse(localStorage.getItem("awava-pool-v1") || "{}").theme; i
         <tr><th scope="row">平均晃动<small>RMS，越小越稳</small></th><td id="a-rms"></td><td id="b-rms"></td></tr>
         <tr><th scope="row">和不开电机比</th><td id="a-gain"></td><td id="b-gain"></td></tr>
         <tr><th scope="row">最大倾斜</th><td id="a-peak"></td><td id="b-peak"></td></tr>
+        <tr><th scope="row">抖动<small>每秒 1.6 到 4 次的快晃，越小越好</small></th><td id="a-shake"></td><td id="b-shake"></td></tr>
         <tr><th scope="row">稳下来用时</th><td id="a-settle"></td><td id="b-settle"></td></tr>
         <tr><th scope="row">平均推力<small>越小越省力</small></th><td id="a-push"></td><td id="b-push"></td></tr>
+        <tr><th scope="row">顶满<small>推力到上限的时间占比</small></th><td id="a-sat"></td><td id="b-sat"></td></tr>
         <tr><th scope="row">平均横推力<small>粗估，会把船推向一侧</small></th><td id="a-side"></td><td id="b-side"></td></tr>
       </tbody>
     </table>
@@ -126,6 +146,22 @@ try { var t = JSON.parse(localStorage.getItem("awava-pool-v1") || "{}").theme; i
         <tbody id="rank-body"></tbody>
       </table></div>
     </div>
+    <section class="damp" aria-labelledby="damp-title">
+      <div>
+        <h2 id="damp-title">小晃动时的阻尼感</h2>
+        <p class="damp-help" id="damp-help">正数 = 有阻尼，负数 = 越帮越抖。</p>
+        <table id="damp-table">
+          <thead><tr><th scope="col"><span class="sr">项目</span></th><th scope="col" id="damp-head-a"></th><th scope="col" id="damp-head-b"></th></tr></thead>
+          <tbody>
+            <tr><th scope="row">船自己晃的快慢<small id="damp-own-f"></small></th><td id="a-damp-own"></td><td id="b-damp-own"></td></tr>
+            <tr><th scope="row">快抖的时候<small>每秒 2 次</small></th><td id="a-damp-fast"></td><td id="b-damp-fast"></td></tr>
+            <tr><th scope="row">推力还能再慢<small>超过就会自己晃起来</small></th><td id="a-damp-margin"></td><td id="b-damp-margin"></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <figure class="damp-plot"><canvas id="damp-chart" role="img" aria-describedby="damp-help"></canvas></figure>
+      <p class="hint" id="damp-note"></p>
+    </section>
   </section>
 </div>
 <p class="toast" id="status" role="status" aria-live="polite"></p>

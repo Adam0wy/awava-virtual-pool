@@ -338,3 +338,74 @@ AWAVA.createChart = function (canvas, opts) {
     }
   };
 };
+
+// Small plot: damping the motors add at each rocking frequency. Above zero calms the boat, below zero feeds the shaking.
+AWAVA.createDampingPlot = function (canvas) {
+  "use strict";
+  var D = AWAVA._draw, css = D.css, ctx = canvas.getContext("2d"), F0 = 0.5, F1 = 3;
+  var th, box, data = null, hover = null;
+
+  function valueAt(r, f) {
+    var c = r.ceff, i = 1;
+    while (i < c.length - 1 && c[i].f < f) i++;
+    return c[i - 1].value + (c[i].value - c[i - 1].value) * (f - c[i - 1].f) / (c[i].f - c[i - 1].f);
+  }
+  function sgn(v, d) { var s = Math.abs(v).toFixed(d); return (+s === 0 ? "" : v > 0 ? "+" : "−") + s; }
+
+  function render() {
+    if (!box || !box.visible) return;
+    var W = box.w, H = box.h, X = 40, Y = 22, w = W - X - 10, h = H - Y - 34, lo = -1, hi = 1, i;
+    ctx.setTransform(box.dpr, 0, 0, box.dpr, 0, 0);
+    ctx.fillStyle = css(th.panel); ctx.fillRect(0, 0, W, H);
+    function text(s, x, y, align, color, bold) {
+      ctx.font = (bold ? "600 " : "") + "11px " + D.FONT; ctx.textAlign = align;
+      if (bold) { ctx.strokeStyle = css(th.panel, 0.9); ctx.lineWidth = 4; ctx.lineJoin = "round"; ctx.strokeText(s, x, y); }   // keeps words readable over a curve
+      ctx.fillStyle = color || css(th.muted); ctx.fillText(s, x, y);
+    }
+    var runs = data ? [["A", data.A, th.a], ["B", data.B, th.b]].filter(function (r) { return r[1]; }) : [];
+    if (!runs.length) { text("两条船都不适用，没有曲线", W / 2, H / 2, "center"); return; }
+    runs.forEach(function (r) { r[1].ceff.forEach(function (p) { if (isFinite(p.value)) { lo = Math.min(lo, p.value); hi = Math.max(hi, p.value); } }); });
+    var raw = (hi - lo) / 4, p10 = Math.pow(10, Math.floor(Math.log10(raw))), m = raw / p10, step = (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p10;
+    lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
+    var xAt = function (f) { return X + (f - F0) / (F1 - F0) * w; }, yAt = function (v) { return Y + (hi - v) / (hi - lo) * h; };
+    ctx.fillStyle = css(th.warn, 0.1); ctx.fillRect(X, yAt(0), w, Y + h - yAt(0));
+    ctx.lineWidth = 1;
+    for (i = Math.round(lo / step); i <= Math.round(hi / step); i++) {
+      var y = Math.round(yAt(i * step)) + 0.5;
+      ctx.strokeStyle = i === 0 ? css(th.ink, 0.8) : css(th.line);
+      ctx.beginPath(); ctx.moveTo(X, y); ctx.lineTo(X + w, y); ctx.stroke();
+      text(sgn(i * step, step < 1 ? 1 : 0), X - 6, y + 4, "right");
+    }
+    for (i = 1; i <= 6; i++) text(String(i / 2), xAt(i / 2), Y + h + 14, i === 6 ? "right" : "center");
+    text("每秒晃几次", X + w / 2, H - 5, "center");
+    if (data.own >= F0 && data.own <= F1) {
+      var ox = Math.round(xAt(data.own)) + 0.5;
+      ctx.strokeStyle = css(th.muted); ctx.setLineDash([2, 3]);
+      ctx.beginPath(); ctx.moveTo(ox, Y); ctx.lineTo(ox, Y + h); ctx.stroke(); ctx.setLineDash([]);
+      text("船自己晃的快慢", D.clamp(ox, X + 42, X + w - 42), Y - 5, "center");
+    }
+    runs.forEach(function (r) {
+      ctx.beginPath(); ctx.setLineDash(r[0] === "B" ? [7, 4] : []);
+      r[1].ceff.forEach(function (p, k) { if (k) ctx.lineTo(xAt(p.f), yAt(p.value)); else ctx.moveTo(xAt(p.f), yAt(p.value)); });
+      ctx.strokeStyle = css(r[2]); ctx.lineWidth = 2.2; ctx.stroke(); ctx.setLineDash([]);
+    });
+    text("有阻尼", X + w - 4, Y + 12, "right", css(th.ink), true);
+    text("越帮越抖", X + w - 4, Y + h - 5, "right", css(th.ink), true);
+    // Curve names at the left end, moved apart when the curves meet there.
+    var ends = runs.map(function (r) { return { n: r[0], c: r[2], y: yAt(r[1].ceff[0].value) - 6 }; });
+    if (ends.length > 1 && Math.abs(ends[0].y - ends[1].y) < 13) { var up = ends[0].y <= ends[1].y ? 0 : 1; ends[1 - up].y = ends[up].y + 18; }
+    ends.forEach(function (e) { text(e.n, X + 5, D.clamp(e.y, Y + 10, Y + h - 4), "left", css(e.c), true); });
+    if (hover == null) return;
+    var f = D.clamp(F0 + (hover - X) / w * (F1 - F0), F0, F1), hx = xAt(f);
+    ctx.strokeStyle = css(th.ink, 0.6); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(hx, Y); ctx.lineTo(hx, Y + h); ctx.stroke();
+    var lines = ["每秒 " + f.toFixed(1) + " 次"].concat(runs.map(function (r) { return r[0] + "　" + sgn(valueAt(r[1], f), 1); }));
+    var bw = 88, bx = hx + bw + 12 > X + w ? hx - bw - 8 : hx + 8, bh = lines.length * 16 + 8;
+    ctx.fillStyle = css(th.panel, 0.96); ctx.fillRect(bx, Y + 16, bw, bh); ctx.strokeStyle = css(th.line); ctx.strokeRect(bx, Y + 16, bw, bh);
+    lines.forEach(function (s, k) { text(s, bx + 7, Y + 31 + k * 16, "left", css(th.ink), k > 0); });
+  }
+  canvas.addEventListener("pointermove", function (e) { hover = e.offsetX; render(); });
+  canvas.addEventListener("pointerleave", function () { hover = null; render(); });
+  function resize() { th = D.theme(); box = D.fit(canvas); render(); }
+  resize();
+  return { resize: resize, setData: function (d) { data = d; render(); }, destroy: function () { data = null; } };
+};

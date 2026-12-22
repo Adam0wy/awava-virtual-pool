@@ -2,9 +2,9 @@
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
-  var KEY = "awava-pool-v1", SIDES = ["a", "b"], TIMEOUT = 3000;
+  var KEY = "awava-pool-v2", OLD_KEY = "awava-pool-v1", SIDES = ["a", "b"], TIMEOUT = 3000;
   var sim = window.AWAVA && AWAVA.sim;
-  if (!sim || !AWAVA.createView2D || !AWAVA.createChart || !AWAVA.runCustom) {
+  if (!sim || !AWAVA.createView2D || !AWAVA.createChart || !AWAVA.createDampingPlot || !AWAVA.runCustom) {
     $("fatal").textContent = "页面文件不完整，模拟器没有启动。请确认 web 文件夹里的 js 文件都在，再重新打开。";
     $("fatal").hidden = false; $("stage").hidden = true; document.querySelector(".results").hidden = true;
     return;
@@ -31,22 +31,33 @@
   var LIMITS = { mass: [0, 110], delay: [0, 150], strength: [0, 3], seed: [0, 19] };
   function freshSide(algo) { return { algo: algo, changed: {}, code: sim.customExample, draft: sim.customExample }; }
   function freshState() {
-    return { mass: 45, hull: "mid", delay: 0, scene: "moving", seed: 0, strength: 1, view: "2d", speed: 1, theme: "auto", a: freshSide("off"), b: freshSide("pd") };
+    var s = { mass: 45, posture: "seated", output: "smooth", hull: "mid", delay: 0, scene: "moving", seed: 0, strength: 1, view: "2d", speed: 1, theme: "auto", a: freshSide("off"), b: freshSide("pd") };
+    if (!algoOf("cascade")) return s;      // an older sim.js
+    s.mass = 75; s.output = "direct"; s.a.algo = s.b.algo = "cascade";
+    s.a.changed.cascade = { Kp: 15, Ki: 1, Kd: 9 }; s.b.changed.cascade = { Kp: 5, Ki: 1, Kd: 12 };
+    return s;
   }
   function load() {
     var s = freshState(), old;
     try { old = JSON.parse(localStorage.getItem(KEY)); } catch (e) { /* storage blocked or damaged */ }
+    if (!old) try {       // first visit since the new defaults: keep only the user's own code and theme
+      var v1 = JSON.parse(localStorage.getItem(OLD_KEY));
+      if (v1) old = { theme: v1.theme, a: { code: v1.a.code, draft: v1.a.draft }, b: { code: v1.b.code, draft: v1.b.draft } };
+    } catch (e) { /* nothing usable */ }
     if (!old || typeof old !== "object") return s;
     Object.keys(LIMITS).forEach(function (k) { if (Number.isFinite(old[k])) s[k] = clamp(old[k], LIMITS[k][0], LIMITS[k][1]); });
     s.seed = Math.round(s.seed);
     if (sceneOf(old.scene)) s.scene = old.scene;
     if (/^(stiff|mid|soft)$/.test(old.hull)) s.hull = old.hull;
+    if (/^(seated|standing)$/.test(old.posture)) s.posture = old.posture;
+    if (/^(smooth|direct)$/.test(old.output)) s.output = old.output;
     if (old.view === "3d" && AWAVA.createView3D) s.view = "3d";
     if ([0.25, 0.5, 1, 1.5, 2].indexOf(old.speed) >= 0) s.speed = old.speed;
     if (old.theme === "light" || old.theme === "dark") s.theme = old.theme;
     SIDES.forEach(function (k) {
       var o = old[k]; if (!o || typeof o !== "object") return;
       if (algoOf(o.algo)) s[k].algo = o.algo;
+      if (o.changed) s[k].changed = {};      // saved settings replace the default gains
       if (typeof o.code === "string") s[k].code = o.code;
       if (typeof o.draft === "string") s[k].draft = o.draft;
       sim.algos.forEach(function (a) {
@@ -68,12 +79,13 @@
   // Per side: shown result, last good custom result, and what to tell the user about them.
   var run = { a: { result: null, good: null, stale: false, badCode: null }, b: { result: null, good: null, stale: false, badCode: null } };
   var current = null;   // {key, dist, duration, off} for the results on screen
-  var ui = { a: {}, b: {} }, views = {}, chart = null, colors = { a: "#4a4a4a", b: "#0092ad" };
+  var ui = { a: {}, b: {} }, views = {}, chart = null, damp = null, colors = { a: "#4a4a4a", b: "#0092ad" };
 
   // Only values the user moved are stored; the rest follow the weight.
   function paramsOf(side) {
     var id = state[side].algo; return Object.assign({}, sim.defaults(id, state.mass), state[side].changed[id]);
   }
+  function pose() { return state.mass < 1 ? "seated" : state.posture; }   // nobody stands on an empty boat
   function duration() { return sceneOf(state.scene).duration; }
   function decimals(step) { var s = String(step); return s.indexOf(".") < 0 ? 0 : s.length - s.indexOf(".") - 1; }
   function show(v, step) { return String(+(+v).toFixed(Math.max(decimals(step), Math.abs(v) < 1 ? 4 : 2))); }
@@ -146,7 +158,7 @@
   }
 
   function paramRow(side, p) {
-    if (PLAIN[p.key] && state[side].algo !== "custom") p = Object.assign({}, p, { label: PLAIN[p.key] });
+    if (PLAIN[p.key] && !/^(custom|casc)/.test(state[side].algo)) p = Object.assign({}, p, { label: PLAIN[p.key] });
     var id = side + "-param-" + p.key, range = el("input", { type: "range", id: id, min: p.min, max: p.max, step: p.step });
     var num = el("input", { type: "number", id: side + "-num-" + p.key, min: p.min, max: p.max, step: "any", "aria-label": p.label + (p.unit ? "，" + p.unit : "") });
     var help = el("p", { class: "hint", id: id + "-help", text: p.help || "" }); help.hidden = true;
@@ -195,7 +207,7 @@
   function syncNames() {
     SIDES.forEach(function (s) {
       var n = algoOf(state[s].algo).name; ui[s].name.textContent = n;
-      $("score-head-" + s).textContent = s.toUpperCase() + " " + n;
+      $("score-head-" + s).textContent = $("damp-head-" + s).textContent = s.toUpperCase() + " " + n;
     });
   }
   function syncEditors() {
@@ -221,16 +233,16 @@
 
   // ---------- computing ----------
   function caseNow() {
-    return { mass: state.mass, hull: state.mass > 45 ? state.hull : "mid", extraDelayMs: state.delay, scene: state.scene, seed: state.seed, strength: state.strength, pokes: pokes.slice() };
+    return { mass: state.mass, posture: pose(), output: state.output, hull: state.hull, extraDelayMs: state.delay, scene: state.scene, seed: state.seed, strength: state.strength, pokes: pokes.slice() };
   }
   function config(c, dist, algo, params, code) {
-    return { algo: algo, params: params, mass: c.mass, hull: c.hull, extraDelayMs: c.extraDelayMs, disturbance: dist, seed: c.seed, code: code, wrongWay: false };
+    return { algo: algo, params: params, mass: c.mass, posture: c.posture, output: c.output, hull: c.hull, extraDelayMs: c.extraDelayMs, disturbance: dist, seed: c.seed, code: code, wrongWay: false };
   }
   var caseCache = [];  // newest first: shared disturbance and engine-off run per case
   function prepare(c) {
     var key = JSON.stringify(c), hit = caseCache.find(function (x) { return x.key === key; });
     if (hit) return hit;
-    var dist = sim.disturbance({ scene: c.scene, seed: c.seed, strength: c.strength, pokes: c.pokes, mass: c.mass });
+    var dist = sim.disturbance({ scene: c.scene, seed: c.seed, strength: c.strength, pokes: c.pokes, mass: c.mass, posture: c.posture, hull: c.hull });
     hit = { key: key, c: c, dist: dist, duration: dist.length * sim.DT, off: sim.simulate(config(c, dist, "off", {}, "")) };
     caseCache.unshift(hit); caseCache.length = Math.min(caseCache.length, 6);
     return hit;
@@ -301,7 +313,7 @@
   function flag(side, text) { ui[side].flag.textContent = text; ui[side].flag.hidden = !text; }
 
   function publish() {
-    syncTime(); renderScores();
+    syncTime(); renderScores(); renderDamping();
     chart.setData({ pokes: current.c.pokes, A: run.a.result, B: run.b.result, disturbance: current.dist, duration: current.duration, labelA: "A " + algoOf(state.a.algo).name, labelB: "B " + algoOf(state.b.algo).name });
     chart.setTime(time); redraw();
     if (!$("rank-pane").hidden) scheduleRank();
@@ -310,7 +322,7 @@
   // ---------- scores ----------
   function fixed(v, d, unit) { return Number.isFinite(v) ? v.toFixed(d) + unit : "没有数值"; }
   // While the scene keeps pushing there is nothing to settle to.
-  function noSettle() { return /^(moving|waves)$/.test(current.c.scene) || !(current.off.metrics.peak > 0.02); }
+  function noSettle() { return isReal(current.c.scene) || /^(moving|waves)$/.test(current.c.scene) || !(current.off.metrics.peak > 0.02); }
   function settleText(m) { return m.tipped ? "翻船" : noSettle() ? "不适用" : m.settle == null ? "一直没稳住" : m.settle.toFixed(1) + " 秒"; }
   function gainText(m, off) {
     if (!(off.rms > 0.02)) return "没有晃动可比";
@@ -335,11 +347,55 @@
     row("rms", function (m) { return m.tipped ? "翻船" : fixed(m.rms, 2, "°"); }, fair && tip || (a.tipped ? "" : better(a.rms, b.rms, 2)), "更稳");
     row("gain", function (m, s) { return run[s].stale ? "—" : state[s].algo === "off" ? "基准" : m.tipped ? "翻船" : gainText(m, off); }, "", "");
     row("peak", function (m) { return m.tipped ? "超过 30°" : fixed(m.peak, 1, "°"); }, fair && tip || (a.tipped ? "" : better(a.peak, b.peak, 1)), "更小");
+    row("shake", function (m) { return fixed(m.shake, 1, " °/秒"); }, tip || a.tipped ? "" : better(a.shake, b.shake, 1), "更小");
+    row("sat", function (m, s) { return state[s].algo === "off" ? "不适用" : !Number.isFinite(m.sat) ? "没有数值" : m.sat > 0 && m.sat < 0.001 ? "不到 0.1%" : fixed(m.sat * 100, 1, "%"); }, "", "");
     row("settle", settleText, noSettle() ? "" : better(sa, sb, 1), "更快");
     // An engine that is off always uses least, so that is not a win.
     row("side", function (m) { var v = Math.round(m.sideN); return v ? "约 " + Math.abs(v) + " N 向" + (v > 0 ? "右" : "左") : "几乎没有"; }, "", "");
     row("push", function (m) { return fixed(m.meanPush, 0, " µs"); }, state.a.algo === "off" || state.b.algo === "off" || tip ? "" : better(a.meanPush, b.meanPush, 0), "更省");
     $("score-note").textContent = fair ? "两条船受到的外力完全一样。" : "有一边的结果已过期或出错，暂时不比较。";
+  }
+
+  // ---------- small-tilt damping ----------
+  function at(list, f) {     // value of the ceff curve between its points
+    for (var i = 1; i < list.length; i++) if (f <= list[i].f + 1e-9) {
+      var p = list[i - 1], q = list[i]; return p.value + (q.value - p.value) * clamp((f - p.f) / (q.f - p.f), 0, 1);
+    }
+    return NaN;
+  }
+  function renderDamping() {
+    var c = current.c, q = sim.boat(c.mass, c.hull, c.posture), own = clamp(q.fn, 0.5, 3), out = {};
+    $("damp-own-f").textContent = "约每秒 " + q.fn.toFixed(1) + " 次" + (own !== q.fn ? "，超出可算的范围，按 " + own + " 次算" : "");
+    SIDES.forEach(function (s) {
+      var r = null, id = state[s].algo;
+      if (sim.damping && id !== "off") try {
+        r = sim.damping({ algo: id, params: paramsOf(s), mass: c.mass, hull: c.hull, posture: c.posture, extraDelayMs: c.extraDelayMs });
+      } catch (e) { console.warn(e); }
+      if (r && !(r.ceff && r.ceff.length > 1)) r = null;
+      out[s] = r;
+      function cell(name, text, word, bad) {
+        var td = $(s + "-damp-" + name); td.textContent = text; td.className = bad ? "neg" : "";
+        if (word) td.append(el("small", { text: word }));
+      }
+      function value(name, f) {
+        var v = r ? +at(r.ceff, f).toFixed(1) : NaN;
+        if (!r) cell(name, "不适用", id === "off" ? "电机没开" : "");
+        else if (!Number.isFinite(v)) cell(name, "没有数值");
+        else cell(name, (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(1), v > 0 ? "有阻尼" : v < 0 ? "越帮越抖" : "几乎没有", v < 0);
+      }
+      value("own", own); value("fast", 2);
+      if (!r) cell("margin", "不适用");
+      else if (r.marginMs === 0) cell("margin", "0 ms", "现在就不稳", true);
+      else if (!Number.isFinite(r.marginMs)) cell("margin", "没有找到界限");
+      else if (r.marginMs >= 1000) cell("margin", "超过 1000 ms");   // the simulator stops looking there
+      else cell("margin", Math.round(r.marginMs) + " ms", r.marginMs < 30 ? "余量很小" : "", r.marginMs < 30);
+    });
+    var na = SIDES.filter(function (s) { return !out[s] && state[s].algo !== "off"; }).map(function (s) { return s.toUpperCase(); });
+    $("damp-note").textContent = "这里算的是电机额外加的阻尼，单位是 1/秒" + (Number.isFinite(q.c) ? "；船本身大约有 " + q.c.toFixed(1) : "") + "。只算小角度、推力没到上限的情况" +
+      (c.output === "smooth" ? "，没有算平滑输出带来的变慢，实际会比这里差" : "") + "。" + (na.length ? na.join("、") + " 船的算法不是简单的比例关系，算不出这个数。" : "");
+    var words = SIDES.map(function (s) { return s.toUpperCase() + " 船" + ($(s + "-damp-own").textContent); }).join("，");
+    $("damp-chart").setAttribute("aria-label", "每种晃动快慢下的电机阻尼曲线。在船自己晃的快慢上：" + words);
+    damp.setData({ A: out.a, B: out.b, own: q.fn });
   }
 
   // ---------- views and playback ----------
@@ -379,7 +435,7 @@
       var r = run[s].result, x = clamp(time / r.dt, 0, r.n - 1), i = Math.floor(x), j = Math.min(i + 1, r.n - 1), f = x - i;
       var at = function (arr) { return arr[i] + (arr[j] - arr[i]) * f; };
       var tipped = r.tippedAt >= 0 && i >= r.tippedAt, roll = at(r.roll), L = at(r.pushL), R = at(r.pushR), off = state[s].algo === "off";
-      views[s].draw({ roll: roll, push: at(r.push), pushL: L, pushR: R, limit: off ? 150 : paramsOf(s).limit || 150, off: off, tipped: tipped, mass: current.c.mass,
+      views[s].draw({ roll: roll, push: at(r.push), pushL: L, pushR: R, limit: off ? 150 : paramsOf(s).limit || 150, off: off, tipped: tipped, mass: current.c.mass, posture: current.c.posture,
         waveLevel: current.c.scene === "waves" ? clamp(0.3 + 0.4 * current.c.strength, 0, 1) : 0.1, time: time, color: colors[s] });
       if (!text) return;
       var U = ui[s], shown = Math.abs(roll).toFixed(1);
@@ -433,7 +489,7 @@
   }
   function showRank(rows, K) {
     $("rank-progress").classList.add("done");
-    $("rank-status").textContent = "条件：" + K.c.mass + " kg，" + sceneOf(K.c.scene).name + "，都用默认参数。平均晃动小的排前面。改条件会自动重排。";
+    $("rank-status").textContent = "条件：" + K.c.mass + " kg，" + (K.c.posture === "standing" ? "站" : "坐") + "，" + (K.c.output === "direct" ? "直接输出" : "平滑输出") + "，" + sceneOf(K.c.scene).name + "，都用默认参数。平均晃动小的排前面。改条件会自动重排。";
     var body = $("rank-body"); body.textContent = "";
     rows.forEach(function (r, i) {
       var m = r.m, tr = el("tr", { "data-algo": r.a.id });
@@ -471,14 +527,48 @@
   function syncShared() {
     [["mass", 1], ["delay", 1], ["strength", 0.1]].forEach(function (k) { $(k[0]).value = state[k[0]]; $(k[0] + "-num").value = show(state[k[0]], k[1]); });
     $("seed").value = state.seed; $("scene").value = state.scene; $("speed").value = String(state.speed);
-    $("scene-hint").textContent = sceneOf(state.scene).desc || ""; syncMass();
+    syncMass();
+  }
+  function isReal(id) { return sceneOf(id).kind === "real"; }
+  function press(name, on) { $(name).setAttribute("aria-pressed", String(on)); }
+  function syncScene() {
+    var s = sceneOf(state.scene), real = isReal(s.id), word = { seated: "坐着", standing: "站着" }, notes = [];
+    $("scene").value = s.id; $("scene-hint").textContent = s.desc || "";
+    $("strength-hint").textContent = real ? "1 倍就是当时测到的大小" : "1 倍是标准大小，数值是假设的";
+    $("seed").disabled = $("seed-next").disabled = real;
+    $("seed-hint").textContent = real ? "实测场景只有一份，不用选" : "同一编号，动作完全相同";
+    if (real && s.posture && s.posture !== state.posture) notes.push("这段外力是" + word[s.posture] + "时录的，现在选的是" + word[state.posture] + "，结果只能当参考。");
+    if (real && Math.abs(state.mass - 75) > 2) notes.push("录的时候是 75 kg 的人。");
+    $("scene-note").textContent = notes.join(""); $("scene-note").hidden = !notes.length;
+  }
+  function measured(mass, posture) {     // up to 50 kg the tests used an empty or ballasted boat, so nobody stood
+    return !!sim.boat(mass, state.hull, posture).measured && (posture !== "standing" || mass > 50);
+  }
+  function measuredRanges(posture) {
+    var list = [], from = -1;
+    for (var m = 0; m <= 111; m++) {
+      var on = m <= 110 && measured(m, posture);
+      if (on && from < 0) from = m;
+      if (!on && from >= 0) { list.push(from === m - 1 ? (from ? from + " kg" : "空船") : from + " 到 " + (m - 1) + " kg"); from = -1; }
+    }
+    return list.join("、") || "没有";
   }
   function syncMass() {
-    var q = sim.boat(state.mass, state.hull), out = q.extrapolated;
-    $("hull").value = state.hull; $("hull").disabled = state.mass <= 45;
-    $("hull-hint").textContent = state.mass <= 45 ? "45 kg 以上才需要选" : "估算：自然摇晃约每秒 " + q.fn.toFixed(2) + " 次";
-    $("mass-hint").textContent = q.overload ? "超载：这条船载 7 kg 设备后约剩 103 kg" : out ? "外推，不是实测" : state.mass > 0 && state.mass < 40 ? "由空船和 45 kg 的实测推算" : "这个重量附近有实测";
-    $("mass-hint").classList.toggle("warn", out);
+    var pos = pose(), stand = pos === "standing", q = sim.boat(state.mass, state.hull, pos), ok = measured(state.mass, pos), kg = +state.mass.toFixed(1);
+    var soft = sim.boat(state.mass, "soft", pos), stiff = sim.boat(state.mass, "stiff", pos), pick = soft.fn !== stiff.fn || soft.inertia !== stiff.inertia;
+    $("hull").value = state.hull; $("hull").disabled = !pick;
+    $("hull-hint").textContent = (pick ? "" : state.mass <= 45 ? "45 kg 以上才需要选。" : "这个重量用实测值，不用选。") + "自己晃约每秒 " + q.fn.toFixed(2) + " 次";
+    $("mass-hint").textContent = q.overload ? "超载：这条船载 7 kg 设备后约剩 103 kg" : ok ? "这个重量附近有实测" : "估算，不是实测";
+    $("mass-hint").classList.toggle("warn", !ok || !!q.overload);
+    press("posture-seated", state.posture === "seated"); press("posture-standing", state.posture === "standing");
+    $("posture-hint").textContent = state.mass < 1 ? "空船上没有人，坐和站一样" : stand ? "站着的数据很少，误差可能很大" : "站起来重心高，更难稳";
+    $("posture-hint").classList.toggle("warn", stand);
+    press("output-smooth", state.output === "smooth"); press("output-direct", state.output === "direct");
+    $("output-hint").textContent = state.output === "direct" ? "和下水测试的 r13 固件一样，算多少推多少" : "推力慢慢变化，换方向时先归零";
+    var B = $("basis"); B.textContent = "";
+    B.append("现在：", el("b", { text: (state.mass < 1 ? "空船" : kg + " kg，" + (stand ? "站" : "坐")) + "，" + (ok ? stand ? "有少量实测" : "有实测" : "估算") }),
+      "。坐着实测过：" + measuredRanges("seated") + "。站着实测过：" + measuredRanges("standing") + "。其余重量都是估算。站着的模型只来自很少的数据，只能看趋势。");
+    syncScene();
   }
   function isDark() { return state.theme === "auto" ? darkQuery.matches : state.theme === "dark"; }
   function applyTheme() {
@@ -486,14 +576,22 @@
     $("theme-toggle").textContent = isDark() ? "浅色" : "深色"; $("theme-toggle").setAttribute("aria-label", isDark() ? "换成浅色外观" : "换成深色外观");
     readColors(); if (chart) { resizeAll(); }
   }
-  function resizeAll() { SIDES.forEach(function (s) { if (views[s]) views[s].resize(); }); if (!$("chart-pane").hidden) { chart.resize(); chart.setTime(time); } redraw(); }
+  function resizeAll() { SIDES.forEach(function (s) { if (views[s]) views[s].resize(); }); if (!$("chart-pane").hidden) { chart.resize(); chart.setTime(time); } damp.resize(); redraw(); }
 
   function wire() {
-    sim.scenes.forEach(function (s) { $("scene").append(el("option", { value: s.id, text: s.name })); });
+    [["假设", false], ["实测", true]].forEach(function (g) {
+      var box = el("optgroup", { label: g[0] });
+      sim.scenes.forEach(function (s) { if (isReal(s.id) === g[1]) box.append(el("option", { value: s.id, text: s.name })); });
+      if (box.children.length) $("scene").append(box);
+    });
+    ["seated", "standing"].forEach(function (v) { $("posture-" + v).onclick = function () { if (state.posture === v) return; state.posture = v; syncMass(); SIDES.forEach(syncParams); changed(); }; });
+    ["smooth", "direct"].forEach(function (v) { $("output-" + v).onclick = function () { if (state.output === v) return; state.output = v; syncMass(); changed(); }; });
     bindPair($("mass"), $("mass-num"), function () { return state.mass; }, function (v) { state.mass = v; syncMass(); SIDES.forEach(syncParams); changed(); }, 1);
     bindPair($("delay"), $("delay-num"), function () { return state.delay; }, function (v) { state.delay = v; changed(); }, 1);
     bindPair($("strength"), $("strength-num"), function () { return state.strength; }, function (v) { state.strength = v; changed(); }, 0.1);
-    $("scene").onchange = function () { state.scene = this.value; time = Math.min(time, duration()); $("scene-hint").textContent = sceneOf(state.scene).desc || ""; syncPokes(); changed(); };
+    $("scene").onchange = function () { state.scene = this.value; time = Math.min(time, duration());
+      if (isReal(state.scene) && sceneOf(state.scene).posture) state.posture = sceneOf(state.scene).posture;   // the user can still change it back
+      syncMass(); SIDES.forEach(syncParams); syncPokes(); changed(); };
     $("hull").onchange = function () { state.hull = this.value; syncMass(); changed(); };
     $("seed").onchange = function () { if (this.value.trim() !== "" && Number.isFinite(+this.value)) state.seed = clamp(Math.round(+this.value), 0, 19); this.value = state.seed; changed(); };
     $("seed-next").onclick = function () { state.seed = (state.seed + 1) % 20; $("seed").value = state.seed; changed(); };
@@ -520,7 +618,7 @@
     function disarm() { clearTimeout(armed); armed = 0; R.textContent = "全部重置"; R.classList.remove("confirm"); }
     R.onclick = function () {
       if (!armed) { R.textContent = "再点一次，清除设置和代码"; R.classList.add("confirm"); armed = setTimeout(disarm, 4000); return; }
-      disarm(); try { localStorage.removeItem(KEY); } catch (e) { /* nothing stored */ }
+      disarm(); try { localStorage.removeItem(KEY); localStorage.removeItem(OLD_KEY); } catch (e) { /* nothing stored */ }
       var view = state.view; state = freshState(); pokes = []; time = 0; SIDES.forEach(function (s) { run[s].good = run[s].badCode = null; });
       syncShared(); syncPokes(); SIDES.forEach(buildParams); applyTheme(); if (view !== state.view) makeViews(); showTab(false); changed(true); toast("已全部恢复成默认");
     };
@@ -531,9 +629,10 @@
 
   readColors(); SIDES.forEach(buildSide); wire(); syncShared(); syncPokes();
   chart = AWAVA.createChart($("chart"), { onSeek: seekTo });
+  damp = AWAVA.createDampingPlot($("damp-chart"));
   SIDES.forEach(buildParams); makeViews(); applyTheme(); recompute();
   var ro = new ResizeObserver(function () { resizeAll(); });
-  [ui.a.view, ui.b.view, $("chart-pane")].forEach(function (n) { ro.observe(n); });
+  [ui.a.view, ui.b.view, $("chart-pane"), $("damp-chart").parentNode].forEach(function (n) { ro.observe(n); });
   window.addEventListener("resize", resizeAll);   // also covers a device pixel ratio change
   if (!reduced.matches) setPlaying(true);
 

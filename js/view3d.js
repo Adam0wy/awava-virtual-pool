@@ -260,7 +260,7 @@ AWAVA.createView3D = function (canvas) {
   }
 
   // ---------- boat parts (boat frame, y = 0 at the hull reference) ----------
-  function buildParts(mass, off) {
+  function buildParts(mass, standing) {
     var P = [];
     function add(mesh, m, color) { P.push({ mesh: mesh, m: m, n: normalMat(m), c: color }); }
     add("hull", IDENT, "hull"); add("deck", IDENT, "deck"); add("rail", IDENT, "dark");
@@ -282,7 +282,8 @@ AWAVA.createView3D = function (canvas) {
     });
     var b = D.person(mass);
     if (b) {
-      var base = trs(0, 0.32, 0.08, b.w, b.h, b.w);
+      // Standing: feet on the deck in front of the seat, hips 0.84 m (scaled) higher.
+      var base = standing ? trs(0, 0.235 + 0.84 * b.h, -0.34, b.w, b.h, b.w) : trs(0, 0.32, 0.08, b.w, b.h, b.w);
       var put = function (mesh, m, c) { add(mesh, mul(base, m), c); };
       put("torso", trs(0, 0, 0.03, 0.185, 0.6, 0.115), "shirt");
       put("torso", trs(0, 0.05, 0.03, 0.19, 0.525, 0.14), "vest");
@@ -293,6 +294,7 @@ AWAVA.createView3D = function (canvas) {
       [-1, 1].forEach(function (k) {
         var sh = [k * 0.2, 0.5, 0.03], el = [k * 0.285, 0.27, -0.02], ha = [k * 0.19, 0.17, -0.27];
         var hip = [k * 0.095, 0.07, 0.0], kn = [k * 0.16, 0.2, -0.42], ft = [k * 0.15, -0.05, -0.76];
+        if (standing) { el = [k * 0.31, 0.26, 0]; ha = [k * 0.36, 0.03, -0.08]; hip = [k * 0.09, 0.02, 0.03]; kn = [k * 0.135, -0.4, -0.03]; ft = [k * 0.15, -0.79, 0.02]; }
         put("cyl", limb(sh, el, 0.05), "shirt"); put("sphere", trs(sh[0], sh[1], sh[2], 0.055, 0.055, 0.055), "shirt");
         put("sphere", trs(el[0], el[1], el[2], 0.05, 0.05, 0.05), "shirt"); put("cyl", limb(el, ha, 0.042), "skin");
         put("sphere", trs(ha[0], ha[1], ha[2], 0.045, 0.045, 0.045), "skin");
@@ -335,9 +337,9 @@ AWAVA.createView3D = function (canvas) {
   }
   function camera() {
     var asp = box.w / box.h, tan = Math.tan(FOV / 2);
-    // Fit 2.05 m of height and 2.75 m of width at the thrusters.
-    var dist = Math.max(2.05 / 2 / tan, 2.75 / 2 / (tan * asp)) + TZ;
-    var tgt = [0, 0.27, 0];
+    // Fit 2.05 m of height (2.95 m with a standing person) and 2.75 m of width at the thrusters.
+    var tall = last.standing ? 2.95 : 2.05, dist = Math.max(tall / 2 / tan, 2.75 / 2 / (tan * asp)) + TZ;
+    var tgt = [0, tall / 2 - 0.755, 0];
     eye = [tgt[0] + dist * Math.sin(yaw) * Math.cos(pitch), tgt[1] + dist * Math.sin(pitch), tgt[2] + dist * Math.cos(yaw) * Math.cos(pitch)];
     var cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
     var X = [cy, 0, -sy], Z = [sy * cp, sp, cy * cp], Y = [-sy * sp, cp, -cy * sp];
@@ -357,7 +359,7 @@ AWAVA.createView3D = function (canvas) {
     if (lost || !res) { message("3D 画面中断了，正在恢复…"); return; }
     var c = D.rgb(s.color, "#c8501e"), key = c.join();
     if (key !== colKey || !col) { col = colours(c); colKey = key; }
-    if (partsKey !== String(s.mass)) { parts = buildParts(s.mass); partsKey = String(s.mass); }
+    var pk = s.mass + (s.standing ? "s" : ""); if (partsKey !== pk) { parts = buildParts(s.mass, s.standing); partsKey = pk; }
     var amp = D.waveAmp(s.waveLevel), t = s.time, i;
 
     gl.viewport(0, 0, canvas.width, canvas.height);
@@ -390,7 +392,7 @@ AWAVA.createView3D = function (canvas) {
           var h = a + k * Math.PI / 2;
           solid("cyl", mul(M, limb([-0.07 * Math.cos(h), -0.17, -0.07 * Math.sin(h)], [0.07 * Math.cos(h), -0.17, 0.07 * Math.sin(h)], 0.012)), null, col.dark);
         });
-        if (s.limit > 0) {
+        if (s.limit > 0 && s.limit <= D.JET_MAX) {
           var yl = -0.247 - D.jetLen(s.limit);
           solid("cube", mul(M, trs(-0.085, yl, 0, 0.05, 0.007, 0.007)), null, col.limit, 1);
           solid("cube", mul(M, trs(0.085, yl, 0, 0.05, 0.007, 0.007)), null, col.limit, 1);
@@ -491,7 +493,7 @@ AWAVA.createView3D = function (canvas) {
     motor("右", s.pushR, swap);
     octx.font = fs + "px " + D.FONT;
     octx.textAlign = "center";
-    var mid = (s.mass < 1 ? "空船" : Math.round(s.mass) + " kg") + (swap ? (W < 340 ? " · 船头看" : " · 从船头看，左右相反") : moved && W >= 340 ? " · 双击复原视角" : "");
+    var mid = (s.mass < 1 ? "空船" : Math.round(s.mass) + " kg" + (s.standing ? " 站" : " 坐")) + (swap ? (W < 340 ? " · 船头看" : " · 从船头看，左右相反") : moved && W >= 340 ? " · 双击复原视角" : "");
     var mw = octx.measureText(mid).width;
     octx.beginPath(); octx.roundRect(W / 2 - mw / 2 - 5, H - fs - 15, mw + 10, fs + 8, 4);
     octx.fillStyle = D.css(th.panel, 0.82); octx.fill();
