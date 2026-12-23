@@ -156,8 +156,8 @@ th, td { text-align: left; padding: 6px 6px; border-bottom: 1px solid var(--line
 .damp > .hint { grid-column: 1 / -1; }
 
 .tabs { display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 8px; }
-.tabs button[role="tab"]:not(:disabled) { border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: none; color: var(--muted); }
-.tabs button[role="tab"][aria-selected="true"]:not(:disabled) { color: var(--ink); border-color: var(--cyan); }
+:is(.tabs, .pages) button[role="tab"]:not(:disabled) { border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: none; color: var(--muted); }
+:is(.tabs, .pages) button[role="tab"][aria-selected="true"]:not(:disabled) { color: var(--ink); border-color: var(--cyan); }
 #chart-pane { height: 262px; position: relative; } #chart { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 #rank-status { font-size: 13px; }
 progress { width: 100%; height: 4px; accent-color: var(--cyan); display: block; margin: 4px 0; }
@@ -168,6 +168,28 @@ progress.done { visibility: hidden; }
 #rank-table button.on:not(:disabled) { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 #rank-table .bad { color: var(--warn); font-weight: 600; }
 #rank-table .tag { margin-left: 8px; }
+.pages { display: flex; gap: 4px; margin: -8px 0 -9px 8px; align-self: stretch; } .pages button { height: 100%; }
+
+/* 模拟原理 */
+.theory { display: grid; grid-template-columns: 200px minmax(0, 720px); gap: 0 56px; justify-content: center; padding: 28px 20px 72px; font-size: 16px; line-height: 1.75; }
+.toc { position: sticky; top: 20px; align-self: start; font-size: 13.5px; line-height: 1.5; }
+.toc ol { list-style: none; margin: 0; padding: 0; border-left: 1px solid var(--line); }
+.toc a { display: block; padding: 4px 12px; color: var(--muted); text-decoration: none; } .toc a:hover { color: var(--ink); background: var(--soft); }
+.theory section { scroll-margin-top: 16px; padding-bottom: 34px; } .theory section:last-child { padding-bottom: 0; }
+.theory h2 { font-size: 22px; margin-bottom: 10px; } .theory h2:focus { outline: none; }
+.theory p, .theory ul { margin: 0 0 12px; } .theory ul { padding-left: 20px; } .theory li { margin-bottom: 6px; }
+.theory math { font-size: 1.08em; } .theory .why { font-size: 13px; font-family: "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif; color: var(--b-text); }
+.eq { overflow-x: auto; margin: 0 0 14px; padding: 12px 16px; background: var(--panel); border-radius: 4px; } .eq math { font-size: 21px; margin: 0; }
+.eq + .eq { margin-top: -10px; }
+.steps { list-style: none; counter-reset: step; margin: 0; padding: 0; }
+.theory .steps li { counter-increment: step; position: relative; margin: 0; padding: 0 0 14px 44px; }
+.steps li::before { content: counter(step); position: absolute; left: 0; top: 1px; width: 26px; height: 26px; border-radius: 50%; background: var(--soft); color: var(--b-text); font-weight: 700; font-size: 14px; line-height: 26px; text-align: center; }
+.steps li:not(:last-child)::after { content: ""; position: absolute; left: 12.5px; top: 31px; bottom: 3px; width: 1px; background: var(--line-strong); }
+.steps b { display: block; }
+.theory .scroll { margin: 4px 0 16px; } .theory table { font-size: 14.5px; line-height: 1.5; } .theory th:first-child { padding-left: 0; font-weight: 400; } .theory thead th { font-size: 13px; line-height: 1.35; }
+.theory table small { display: block; line-height: 1.35; } .numbers :is(td, th:not(:first-child)) { text-align: right; }
+.theory .end { padding-left: 12px; border-left: 3px solid var(--warn); }
+
 .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); max-width: min(520px, calc(100vw - 32px)); padding: 8px 16px; background: var(--ink); color: var(--bg); border-radius: 4px; opacity: 0; visibility: hidden; transition: opacity .15s; pointer-events: none; z-index: 10; }
 .toast.show { opacity: 1; visibility: visible; }
 
@@ -184,6 +206,8 @@ progress.done { visibility: hidden; }
   .results { grid-template-columns: 330px minmax(0, 1fr); }
 }
 @media (max-width: 859px) {
+  .theory { grid-template-columns: minmax(0, 720px); } .toc { position: static; margin-bottom: 26px; } .toc ol { columns: 2; border: 0; } .toc li { break-inside: avoid; } .toc a { padding-left: 0; }
+  .pages { margin: 0; } .pages button { height: auto; }
   .conditions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .results { grid-template-columns: minmax(0, 1fr); }
   .editor-body { grid-template-columns: minmax(0, 1fr); }
@@ -193,6 +217,7 @@ progress.done { visibility: hidden; }
   .stage, .stage[data-editors="a"], .stage[data-editors="b"] { grid-template-columns: minmax(0, 1fr);
     grid-template-areas: "va" "vb" "tr" "co" "pa" "ea" "pb" "eb"; }
   .view { height: 210px; }
+  .theory { padding: 20px 14px 56px; } .eq { padding-inline: 10px; } .eq math { font-size: 17px; } .theory .numbers :is(th, td) { padding-inline: 4px; }
   .top, .conditions, .transport, .panel, .editor, .results { padding-inline: 14px; }
   .boat, #b-panel, .stage[data-editors="ab"] #b-editor { border-left: 0; }
   .conditions { gap: 10px 18px; grid-auto-flow: dense; } .conditions .wide { grid-column: 1 / -1; }

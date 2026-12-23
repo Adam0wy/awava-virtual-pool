@@ -523,6 +523,24 @@
     if (rank) { if (current) scheduleRank(); } else { chart.resize(); chart.setTime(time); }
   }
 
+  // ---------- 模拟器 / 模拟原理 ----------
+  var resume = false;                               // was the simulator playing when the reader left it?
+  function showPage(theory) {
+    if ($("theory").hidden !== theory) return;
+    if (theory) {
+      if (!$("theory").firstChild) AWAVA.renderTheory($("theory"), sim, AWAVA_DATA);
+      resume = playing; if (playing) setPlaying(false);
+    }
+    $("theory").hidden = !theory; $("stage").hidden = $("results").hidden = $("reset-all").hidden = theory;
+    [["page-theory", theory], ["page-sim", !theory]].forEach(function (t) { $(t[0]).setAttribute("aria-selected", String(t[1])); $(t[0]).tabIndex = t[1] ? 0 : -1; });
+    window.scrollTo(0, 0);
+    if (!theory) { resizeAll(); if (resume) setPlaying(true); }
+  }
+  function followHash() {                           // #theory opens the page, #theory-boat also goes to that part
+    var id = location.hash.slice(1), at; if (!/^theory(-[a-z]+)?$/.test(id)) { showPage(false); return; }
+    showPage(true); at = id !== "theory" && document.getElementById(id); if (at) { at.scrollIntoView(); at.firstChild.focus({ preventScroll: true }); }
+  }
+
   // ---------- shared controls ----------
   function syncShared() {
     [["mass", 1], ["delay", 1], ["strength", 0.1]].forEach(function (k) { $(k[0]).value = state[k[0]]; $(k[0] + "-num").value = show(state[k[0]], k[1]); });
@@ -576,7 +594,7 @@
     $("theme-toggle").textContent = isDark() ? "浅色" : "深色"; $("theme-toggle").setAttribute("aria-label", isDark() ? "换成浅色外观" : "换成深色外观");
     readColors(); if (chart) { resizeAll(); }
   }
-  function resizeAll() { SIDES.forEach(function (s) { if (views[s]) views[s].resize(); }); if (!$("chart-pane").hidden) { chart.resize(); chart.setTime(time); } damp.resize(); redraw(); }
+  function resizeAll() { if ($("stage").hidden) return; SIDES.forEach(function (s) { if (views[s]) views[s].resize(); }); if (!$("chart-pane").hidden) { chart.resize(); chart.setTime(time); } damp.resize(); redraw(); }
 
   function wire() {
     [["假设", false], ["实测", true]].forEach(function (g) {
@@ -612,6 +630,12 @@
       if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
       var rank = $("rank-pane").hidden; showTab(rank); $(rank ? "rank" : "tab-chart").focus();
     });
+    ["sim", "theory"].forEach(function (p) { $("page-" + p).onclick = function () { history.replaceState(null, "", p === "theory" ? "#theory" : location.pathname + location.search); showPage(p === "theory"); }; });
+    document.querySelector(".pages").addEventListener("keydown", function (e) {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      var next = $($("stage").hidden ? "page-sim" : "page-theory"); next.click(); next.focus();
+    });
+    window.addEventListener("hashchange", followHash);
     $("theme-toggle").onclick = function () { state.theme = isDark() ? "light" : "dark"; applyTheme(); save(); };
     darkQuery.addEventListener("change", applyTheme);
     var armed = 0, R = $("reset-all");
@@ -623,7 +647,7 @@
       syncShared(); syncPokes(); SIDES.forEach(buildParams); applyTheme(); if (view !== state.view) makeViews(); showTab(false); changed(true); toast("已全部恢复成默认");
     };
     document.addEventListener("keydown", function (e) {   // space = play or pause, unless a control needs it
-      if (e.key === " " && !e.target.closest("button, input, select, textarea, summary, canvas")) { e.preventDefault(); $("play").click(); }
+      if (e.key === " " && !$("stage").hidden && !e.target.closest("button, input, select, textarea, summary, canvas")) { e.preventDefault(); $("play").click(); }
     });
   }
 
@@ -635,6 +659,7 @@
   [ui.a.view, ui.b.view, $("chart-pane"), $("damp-chart").parentNode].forEach(function (n) { ro.observe(n); });
   window.addEventListener("resize", resizeAll);   // also covers a device pixel ratio change
   if (!reduced.matches) setPlaying(true);
+  followHash();
 
   // Read-only window for tests.
   AWAVA.app = { snapshot: function () {
